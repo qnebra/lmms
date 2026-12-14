@@ -51,6 +51,7 @@
 #include "InstrumentTrackView.h"
 #include "InstrumentTrackWindow.h"
 #include "MicrotunerConfig.h"
+#include "PathUtil.h"
 #include "PatternEditor.h"
 #include "PianoRoll.h"
 #include "PianoView.h"
@@ -788,10 +789,29 @@ bool MainWindow::saveProject()
 
 bool MainWindow::saveProjectAs()
 {
+	bool useMmpz = (ConfigManager::inst()->value("app", "nommpz").toInt() == 0);
+
 	auto optionsWidget = new SaveOptionsWidget(Engine::getSong()->getSaveOptions());
-	VersionedSaveDialog sfd( this, optionsWidget, tr( "Save Project" ), "",
-			tr( "LMMS Project" ) + " (*.mmpz *.mmp);;" +
-				tr( "LMMS Project Template" ) + " (*.mpt)" );
+
+	QString sfdSaveTypes = QString();
+	{
+		QString mmpz = tr("LMMS Project") + " (*.mmpz);;";
+		QString mmp = tr("LMMS Uncompressed Project") + " (*.mmp);;";
+
+		if (useMmpz) // Default to compressed
+		{
+			sfdSaveTypes += mmpz + mmp;
+		}
+		else
+		{
+			sfdSaveTypes += mmp + mmpz;
+		}
+
+		sfdSaveTypes += tr("LMMS Project Template") + " (*.mpt)";
+	}
+
+	VersionedSaveDialog sfd(this, optionsWidget, tr("Save Project"), "", sfdSaveTypes);
+
 	QString f = Engine::getSong()->projectFileName();
 	if( f != "" )
 	{
@@ -804,10 +824,7 @@ bool MainWindow::saveProjectAs()
 	}
 
 	// Don't write over file with suffix if no suffix is provided.
-	QString suffix = ConfigManager::inst()->value( "app",
-							"nommpz" ).toInt() == 0
-						? "mmpz"
-						: "mmp" ;
+	QString suffix = useMmpz ? "mmpz" : "mmp";
 	sfd.setDefaultSuffix( suffix );
 
 	if( sfd.exec () == FileDialog::Accepted &&
@@ -1451,7 +1468,7 @@ void MainWindow::onExportProjectMidi()
 		QString export_filename = efd.selectedFiles()[0];
 		if (!export_filename.endsWith(suffix)) export_filename += suffix;
 
-		Engine::getSong()->exportProjectMidi(export_filename);
+		Engine::getSong()->exportProjectMidi(PathUtil::stringToPath(export_filename));
 	}
 }
 
