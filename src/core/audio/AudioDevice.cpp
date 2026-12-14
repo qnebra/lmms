@@ -35,6 +35,7 @@ AudioDevice::AudioDevice(const ch_cnt_t _channels, AudioEngine* _audioEngine)
 	, m_sampleRate(_audioEngine->outputSampleRate())
 	, m_channels(_channels)
 	, m_audioEngine(_audioEngine)
+	, m_floatToInt16Ditherer(FloatToInt16Ditherer::isEnabledByDefault())
 {
 }
 
@@ -92,6 +93,7 @@ void AudioDevice::renamePort(AudioBusHandle*)
 
 void AudioDevice::toInt16leInterleaved(std::span<const SampleFrame> src, std::span<int_sample_t> dst)
 {
+	const auto& ditherer = floatToInt16Ditherer();
 	// FIXME: SampleFrame is hardcoded stereo (DEFAULT_CHANNELS) so this function cannot fully respect
 	// AudioDevice::m_channels.
 	assert(m_channels <= 2);
@@ -100,10 +102,8 @@ void AudioDevice::toInt16leInterleaved(std::span<const SampleFrame> src, std::sp
 		assert(dst.size() == src.size() * 2); // Every SampleFrame corresponds to two int_sample_t
 		for (f_cnt_t f = 0; f < src.size(); ++f)
 		{
-			const sample_t l = AudioEngine::clip(src[f].left()) * OUTPUT_SAMPLE_MULTIPLIER;
-			const sample_t r = AudioEngine::clip(src[f].right()) * OUTPUT_SAMPLE_MULTIPLIER;
-			dst[DEFAULT_CHANNELS * f + 0] = byteswapIfBE(static_cast<int_sample_t>(l));
-			dst[DEFAULT_CHANNELS * f + 1] = byteswapIfBE(static_cast<int_sample_t>(r));
+			dst[DEFAULT_CHANNELS * f + 0] = byteswapIfBE(ditherer.convert(src[f].left()));
+			dst[DEFAULT_CHANNELS * f + 1] = byteswapIfBE(ditherer.convert(src[f].right()));
 		}
 	}
 	else if (m_channels == 1) // Mixdown to mono if only one channel
@@ -111,18 +111,18 @@ void AudioDevice::toInt16leInterleaved(std::span<const SampleFrame> src, std::sp
 		assert(dst.size() == src.size()); // Every SampleFrame corresponds to one int_sample_t
 		for (f_cnt_t f = 0; f < src.size(); ++f)
 		{
-			const sample_t c = AudioEngine::clip(src[f].average()) * OUTPUT_SAMPLE_MULTIPLIER;
-			dst[f] = byteswapIfBE(static_cast<int_sample_t>(c));
+			dst[f] = byteswapIfBE(ditherer.convert(src[f].average()));
 		}
 	}
 }
 
 void AudioDevice::toInt16(std::span<const sample_t> src, std::span<int_sample_t> dst)
 {
+	const auto& ditherer = floatToInt16Ditherer();
 	assert(dst.size() == src.size());
 	for (f_cnt_t f = 0; f < src.size(); ++f)
 	{
-		dst[f] = static_cast<int_sample_t>(AudioEngine::clip(src[f]) * OUTPUT_SAMPLE_MULTIPLIER);
+		dst[f] = ditherer.convert(src[f]);
 	}
 }
 
