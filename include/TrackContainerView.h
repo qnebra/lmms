@@ -25,6 +25,9 @@
 #ifndef LMMS_GUI_TRACK_CONTAINER_VIEW_H
 #define LMMS_GUI_TRACK_CONTAINER_VIEW_H
 
+#include <functional>
+#include <utility>
+#include <QPointer>
 #include <QVector>
 #include <QScrollArea>
 #include <QWidget>
@@ -198,6 +201,9 @@ protected:
 
 	TimePos m_currentPosition;
 
+	template <class F>
+	void performBatchUpdate( F&& updateFunction );
+
 
 private:
 	class scrollArea : public QScrollArea
@@ -238,6 +244,33 @@ signals:
 
 
 } ;
+
+
+template <class F>
+void TrackContainerView::performBatchUpdate( F&& updateFunction )
+{
+	// Save current update state
+	bool wasUpdatesEnabled = updatesEnabled();
+	QPointer<QWidget> scrollContent = m_scrollArea->widget();
+	bool scrollWasUpdatesEnabled = scrollContent ? scrollContent->updatesEnabled() : true;
+	
+	// Block updates
+	setUpdatesEnabled( false );
+	if ( scrollContent )
+	{
+		scrollContent->setUpdatesEnabled( false );
+	}
+
+	// Execute the batch update
+	std::invoke( std::forward<F>( updateFunction ) );
+
+	// Restore previous update state
+	if ( scrollContent )
+	{
+		scrollContent->setUpdatesEnabled( scrollWasUpdatesEnabled );
+	}
+	setUpdatesEnabled( wasUpdatesEnabled );
+}
 
 
 } // namespace gui
