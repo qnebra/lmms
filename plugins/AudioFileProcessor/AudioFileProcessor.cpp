@@ -28,11 +28,15 @@
 #include "InstrumentTrack.h"
 #include "PathUtil.h"
 #include "SampleCache.h"
+#include "SamplePitchShifter.h"
 #include "SampleThumbnailCache.h"
 #include "Song.h"
 
 #include "LmmsTypes.h"
 #include "plugin_export.h"
+
+#include <cmath>
+#include <memory>
 
 #include <QDomElement>
 
@@ -64,6 +68,17 @@ Plugin::Descriptor PLUGIN_EXPORT audiofileprocessor_plugin_descriptor =
 } ;
 
 }
+
+struct AudioFileProcessor::PlaybackData
+{
+	explicit PlaybackData(AudioResampler::Mode interpolationMode) :
+		sampleState(interpolationMode)
+	{
+	}
+
+	Sample::PlaybackState sampleState;
+	std::unique_ptr<SamplePitchShifter> pitchShifter;
+};
 
 
 
@@ -146,9 +161,17 @@ void AudioFileProcessor::playNote( NotePlayHandle * _n,
 				break;
 		}
 
-		_n->m_pluginData = new Sample::PlaybackState(interpolationMode);
-		static_cast<Sample::PlaybackState*>(_n->m_pluginData)->setFrameIndex(m_nextPlayStartPoint);
-		static_cast<Sample::PlaybackState*>(_n->m_pluginData)->setBackwards(m_nextPlayBackwards);
+		auto playbackData = new PlaybackData(interpolationMode);
+		const auto pitchRatio = _n->frequency() / DefaultBaseFreq;
+		if (std::abs(pitchRatio - 1.0) > 1e-6 && pitchRatio > 0.0)
+		{
+			playbackData->pitchShifter = std::make_unique<SamplePitchShifter>(
+				Engine::audioEngine()->outputSampleRate(), pitchRatio);
+		}
+
+		playbackData->sampleState.setFrameIndex(m_nextPlayStartPoint);
+		playbackData->sampleState.setBackwards(m_nextPlayBackwards);
+		_n->m_pluginData = playbackData;
 
 // debug code
 /*		qDebug( "frames %d", m_sample->frames() );
@@ -158,13 +181,18 @@ void AudioFileProcessor::playNote( NotePlayHandle * _n,
 
 	if( ! _n->isFinished() )
 	{
+		auto playbackData = static_cast<PlaybackData*>(_n->m_pluginData);
 		if (m_sample.play(_working_buffer + offset,
-						static_cast<Sample::PlaybackState*>(_n->m_pluginData),
+						&playbackData->sampleState,
 						frames, static_cast<Sample::Loop>(m_loopModel.value()),
-						DefaultBaseFreq / _n->frequency()))
+						1.0))
 		{
+			if (playbackData->pitchShifter)
+			{
+				playbackData->pitchShifter->process(_working_buffer + offset, frames);
+			}
 			applyRelease( _working_buffer, _n );
-			emit isPlaying(static_cast<Sample::PlaybackState*>(_n->m_pluginData)->frameIndex());
+			emit isPlaying(playbackData->sampleState.frameIndex());
 		}
 		else
 		{
@@ -178,8 +206,9 @@ void AudioFileProcessor::playNote( NotePlayHandle * _n,
 	}
 	if( m_stutterModel.value() == true )
 	{
-		m_nextPlayStartPoint = static_cast<Sample::PlaybackState*>(_n->m_pluginData)->frameIndex();
-		m_nextPlayBackwards = static_cast<Sample::PlaybackState*>(_n->m_pluginData)->backwards();
+		auto playbackData = static_cast<PlaybackData*>(_n->m_pluginData);
+		m_nextPlayStartPoint = playbackData->sampleState.frameIndex();
+		m_nextPlayBackwards = playbackData->sampleState.backwards();
 	}
 }
 
@@ -188,7 +217,7 @@ void AudioFileProcessor::playNote( NotePlayHandle * _n,
 
 void AudioFileProcessor::deleteNotePluginData( NotePlayHandle * _n )
 {
-	delete static_cast<Sample::PlaybackState*>(_n->m_pluginData);
+	delete static_cast<PlaybackData*>(_n->m_pluginData);
 }
 
 
@@ -280,16 +309,12 @@ QString AudioFileProcessor::nodeName() const
 
 
 
-auto AudioFileProcessor::beatLen(NotePlayHandle* note) const -> f_cnt_t
+auto AudioFileProcessor::beatLen(NotePlayHandle* /*note*/) const -> f_cnt_t
 {
 	// If we can play indefinitely, use the default beat note duration
 	if (static_cast<Sample::Loop>(m_loopModel.value()) != Sample::Loop::Off) { return 0; }
 
 	// Otherwise, use the remaining sample duration
-	const auto baseFreq = instrumentTrack()->baseFreq();
-	const auto freqFactor = baseFreq / note->frequency()
-		* Engine::audioEngine()->outputSampleRate()
-		/ Engine::audioEngine()->baseSampleRate();
 	const auto sampleRateRatio = static_cast<double>(Engine::audioEngine()->outputSampleRate()) / m_sample.sampleRate();
 
 	const auto startFrame = m_nextPlayStartPoint >= static_cast<std::size_t>(m_sample.endFrame())
@@ -297,7 +322,7 @@ auto AudioFileProcessor::beatLen(NotePlayHandle* note) const -> f_cnt_t
 		: m_nextPlayStartPoint;
 	const auto duration = m_sample.endFrame() - startFrame;
 
-	return static_cast<f_cnt_t>(std::floor(duration * freqFactor * sampleRateRatio));
+	return static_cast<f_cnt_t>(std::floor(duration * sampleRateRatio));
 }
 
 
