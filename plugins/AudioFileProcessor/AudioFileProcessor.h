@@ -97,6 +97,8 @@ signals:
 	void sampleUpdated();
 
 private:
+	struct PlaybackData;
+
 	Sample m_sample;
 	std::shared_ptr<const SampleThumbnailCache> m_sampleThumbnailCache;
 
